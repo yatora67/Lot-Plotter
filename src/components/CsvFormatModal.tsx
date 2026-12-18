@@ -112,7 +112,7 @@ export const CsvFormatModal: React.FC<CsvFormatModalProps> = ({
 
         if (bearingStr) {
           const azi = parseBearingToAzimuth(bearingStr);
-          const normalizedBearing = formatAzimuthToQuadrant(azi);
+          const normalizedBearing = formatAzimuthToQuadrant(azi, true);
 
           results.push({
             id: `csv-seg-${Math.random().toString(36).substr(2, 9)}`,

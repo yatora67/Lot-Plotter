@@ -352,9 +352,21 @@ function parseBearingToAzimuthServer(bearing: string): number | null {
     return Number.isFinite(val) ? ((val % 360) + 360) % 360 : null;
   }
 
-  const startMatch = clean.match(/([NS])\.?/);
-  const endMatch = clean.match(/([EW])\.?/);
-  if (!startMatch || !endMatch) {
+  // Only standalone N/S/E/W letters count (not the E in "DEG"); NORTH/SOUTH/EAST/WEST read as letters
+  const normalized = clean
+    .replace(/\bNORTH\b/g, "N")
+    .replace(/\bSOUTH\b/g, "S")
+    .replace(/\bEAST\b/g, "E")
+    .replace(/\bWEST\b/g, "W");
+  const letterTokens = Array.from(normalized.matchAll(/(?<![A-Z])([NSEW])(?![A-Z])/g));
+  const nsToken = letterTokens.find((t) => t[1] === "N" || t[1] === "S");
+  let ewToken: RegExpMatchArray | undefined;
+  if (nsToken && nsToken.index !== undefined) {
+    for (const t of letterTokens) {
+      if ((t[1] === "E" || t[1] === "W") && t.index !== undefined && t.index > nsToken.index) ewToken = t;
+    }
+  }
+  if (!nsToken || !ewToken || nsToken.index === undefined || ewToken.index === undefined) {
     const nums = clean.match(/\d+(?:\.\d+)?/g);
     if (nums && nums.length > 0) {
       const deg = parseFloat(nums[0]) || 0;
@@ -366,11 +378,9 @@ function parseBearingToAzimuthServer(bearing: string): number | null {
     return null;
   }
 
-  const startCoord = startMatch[1];
-  const endCoord = endMatch[1];
-  const startIndex = clean.indexOf(startCoord);
-  const endIndex = clean.lastIndexOf(endCoord);
-  const middle = startIndex < endIndex ? clean.substring(startIndex + 1, endIndex) : clean;
+  const startCoord = nsToken[1];
+  const endCoord = ewToken[1];
+  const middle = normalized.substring(nsToken.index + 1, ewToken.index);
   const nums = middle.match(/\d+(?:\.\d+)?/g);
   if (!nums || nums.length === 0) return null;
 

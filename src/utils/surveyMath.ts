@@ -39,28 +39,18 @@ export function calculateGeographicVertices(
   lot.segments.forEach((seg, index) => {
     if (seg.isHidden) return; // Hidden segments are omitted
 
-    const distanceMeters = seg.unit === 'ft' ? seg.distance * 0.3048 : seg.distance;
-    
-    // Determine bearing azimuth
-    let azimuth = 0;
-    if (seg.type === 'curve') {
-      const chordBear = seg.chordBearing || seg.bearing;
-      azimuth = parseBearingToAzimuth(chordBear, seg.bearingType);
-    } else {
-      azimuth = parseBearingToAzimuth(seg.bearing, seg.bearingType);
-    }
-
-    const rad = (azimuth * Math.PI) / 180;
+    // Same displacement the canvas uses (chord for curves), converted to meters
+    const { dx: eastMeters, dy: northMeters } = calculateDisplacement(seg, 'm');
 
     // Delta latitude in degrees
-    const deltaLatRad = (distanceMeters * Math.cos(rad)) / EARTH_RADIUS;
+    const deltaLatRad = northMeters / EARTH_RADIUS;
     const deltaLatDeg = (deltaLatRad * 180) / Math.PI;
 
     // Average latitude for longitude delta calculation
     const avgLatRad = ((currentLat + deltaLatDeg / 2) * Math.PI) / 180;
 
     // Delta longitude in degrees
-    const deltaLngRad = (distanceMeters * Math.sin(rad)) / (EARTH_RADIUS * Math.cos(avgLatRad));
+    const deltaLngRad = eastMeters / (EARTH_RADIUS * Math.cos(avgLatRad));
     const deltaLngDeg = (deltaLngRad * 180) / Math.PI;
 
     currentLat += deltaLatDeg;
@@ -84,64 +74,67 @@ export function calculateGeographicVertices(
  * Normalizes a Quadrant Bearing string to standard N/S DD-MM-SS E/W style.
  * Returns { bearingStr: string, azimuth: number } or null if invalid.
  */
+/**
+ * Reads up to three numbers (degrees, minutes, seconds) from text and returns decimal degrees.
+ * "123-45-30" -> 123.7583. Returns null when the text has no digits.
+ */
+export function parseDmsToDecimalDegrees(text: string): number | null {
+  const nums = text.match(/\d+(?:\.\d+)?/g);
+  if (!nums || nums.length === 0) return null;
+  const deg = parseFloat(nums[0]) || 0;
+  const min = nums.length > 1 ? parseFloat(nums[1]) || 0 : 0;
+  const sec = nums.length > 2 ? parseFloat(nums[2]) || 0 : 0;
+  return deg + min / 60 + sec / 3600;
+}
+
+/**
+ * Finds the N/S letter that opens a quadrant bearing and the E/W letter that closes it.
+ * Only standalone letters count (not the E in "DEG" or the S in "MINS"), and the words
+ * NORTH/SOUTH/EAST/WEST are read as their letters.
+ */
+export function findQuadrantLetters(
+  upperText: string
+): { ns: 'N' | 'S'; ew: 'E' | 'W'; middle: string } | null {
+  const normalized = upperText
+    .replace(/\bNORTH\b/g, 'N')
+    .replace(/\bSOUTH\b/g, 'S')
+    .replace(/\bEAST\b/g, 'E')
+    .replace(/\bWEST\b/g, 'W');
+  const tokens = Array.from(normalized.matchAll(/(?<![A-Z])([NSEW])(?![A-Z])/g));
+  const nsToken = tokens.find(t => t[1] === 'N' || t[1] === 'S');
+  if (!nsToken || nsToken.index === undefined) return null;
+  const nsIndex = nsToken.index;
+  let ewToken: RegExpMatchArray | undefined;
+  for (const t of tokens) {
+    if ((t[1] === 'E' || t[1] === 'W') && t.index !== undefined && t.index > nsIndex) ewToken = t;
+  }
+  if (!ewToken || ewToken.index === undefined) return null;
+  return {
+    ns: nsToken[1] as 'N' | 'S',
+    ew: ewToken[1] as 'E' | 'W',
+    middle: normalized.substring(nsIndex + 1, ewToken.index)
+  };
+}
+
 export function parseBearingToAzimuth(bearing: string, type: 'quadrant' | 'azimuth' = 'quadrant'): number {
-  const clean = bearing.trim().toUpperCase().replace(/\s+/g, ' ');
+  const clean = String(bearing ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
 
   if (/^(?:DUE\s+)?NORTH$/.test(clean)) return 0;
   if (/^(?:DUE\s+)?EAST$/.test(clean)) return 90;
   if (/^(?:DUE\s+)?SOUTH$/.test(clean)) return 180;
   if (/^(?:DUE\s+)?WEST$/.test(clean)) return 270;
 
-  if (type === 'azimuth' || /^\d+(\.\d+)?$/.test(clean)) {
-    const val = parseFloat(clean);
-    return isNaN(val) ? 0 : val % 360;
+  const quadrant = type === 'azimuth' ? null : findQuadrantLetters(clean);
+
+  if (!quadrant) {
+    // Azimuth (or a bearing missing its N/S or E/W letter): read degrees-minutes-seconds
+    const val = parseDmsToDecimalDegrees(clean);
+    return val === null || !Number.isFinite(val) ? 0 : ((val % 360) + 360) % 360;
   }
 
-  // Find the N or S anywhere in the string, ignoring dots
-  const startMatch = clean.match(/([NS])\.?/);
-  // Find the E or W anywhere in the string, ignoring dots
-  const endMatch = clean.match(/([EW])\.?/);
-
-  if (!startMatch || !endMatch) {
-    // Check if there are digits in the string, parse the first one as azimuth
-    const nums = clean.match(/\d+(?:\.\d+)?/g);
-    if (nums && nums.length > 0) {
-      const val = parseFloat(nums[0]);
-      return isNaN(val) ? 0 : val % 360;
-    }
-    return 0; // Default fallback
-  }
-
-  const startCoord = startMatch[1];
-  const endCoord = endMatch[1];
-
-  // Extract the part of the text between the N/S letter and the E/W letter to avoid parsing other numbers
-  const startIndex = clean.indexOf(startCoord);
-  const endIndex = clean.lastIndexOf(endCoord);
-  
-  let middleText = clean;
-  if (startIndex !== -1 && endIndex !== -1 && startIndex < endIndex) {
-    middleText = clean.substring(startIndex + 1, endIndex);
-  }
-
-  // Find all numbers (degrees, minutes, seconds) in the middle block
-  const numbersMatch = middleText.match(/\d+(?:\.\d+)?/g);
-  
-  let deg = 0;
-  let min = 0;
-  let sec = 0;
-
-  if (numbersMatch && numbersMatch.length > 0) {
-    deg = parseFloat(numbersMatch[0]) || 0;
-    if (numbersMatch.length > 1) {
-      min = parseFloat(numbersMatch[1]) || 0;
-    }
-    if (numbersMatch.length > 2) {
-      sec = parseFloat(numbersMatch[2]) || 0;
-    }
-  }
-
-  const decimalDegrees = deg + (min / 60) + (sec / 3600);
+  const startCoord = quadrant.ns;
+  const endCoord = quadrant.ew;
+  const decimalDegrees = parseDmsToDecimalDegrees(quadrant.middle) ?? 0;
 
   let azimuth = 0;
   if (startCoord === 'N' && endCoord === 'E') {
@@ -212,35 +205,97 @@ export function formatAzimuthToQuadrant(azimuth: number, includeSeconds: boolean
   return `${prefix} ${degrees}° ${minStr}' 00" ${suffix}`;
 }
 
+const FEET_TO_METERS = 0.3048;
+
+function normalizeUnit(unit: string | undefined): UnitType {
+  const u = String(unit || '').trim().toLowerCase();
+  return u === 'ft' || u === 'feet' || u === 'foot' ? 'ft' : 'm';
+}
+
+/**
+ * Converts a length between meters and feet.
+ */
+export function convertLength(value: number, from: UnitType | string | undefined, to: UnitType | string | undefined): number {
+  const f = normalizeUnit(from);
+  const t = normalizeUnit(to);
+  if (f === t) return value;
+  return f === 'ft' ? value * FEET_TO_METERS : value / FEET_TO_METERS;
+}
+
+/**
+ * The unit a lot's plane coordinates are expressed in: the unit of the first visible segment
+ * (the same rule the UI, exports and scale tools use).
+ */
+export function getLotUnit(segments: SurveySegment[]): UnitType {
+  const first = segments.find(s => !s.isHidden) || segments[0];
+  return first ? normalizeUnit(first.unit) : 'm';
+}
+
+/**
+ * Length a segment's displacement covers (chord for curves), in the segment's own unit.
+ */
+function getSegmentChordLength(segment: SurveySegment): number {
+  return segment.type === 'curve' ? segment.chordDistance || segment.distance : segment.distance;
+}
+
 /**
  * Calculates dx and dy displacements for a survey segment.
+ * When lotUnit is given, the result is converted into that unit so meter and foot courses can share one plot.
  */
-export function calculateDisplacement(segment: SurveySegment): { dx: number; dy: number } {
-  if (segment.type === 'curve') {
-    // If it's a curve, we're going to treat standard plotting based on either chord representation or simple line fallback.
-    const chordDist = segment.chordDistance || segment.distance;
-    const chordBear = segment.chordBearing || segment.bearing;
-    const azimuth = parseBearingToAzimuth(chordBear, segment.bearingType);
-    const rad = (azimuth * Math.PI) / 180;
-    return {
-      dx: chordDist * Math.sin(rad),
-      dy: chordDist * Math.cos(rad)
-    };
-  }
-
-  const azimuth = parseBearingToAzimuth(segment.bearing, segment.bearingType);
+export function calculateDisplacement(segment: SurveySegment, lotUnit?: UnitType): { dx: number; dy: number } {
+  // Curves plot along their chord (chord bearing + chord distance), falling back to the plain bearing/distance.
+  const bearing = segment.type === 'curve' ? segment.chordBearing || segment.bearing : segment.bearing;
+  const azimuth = parseBearingToAzimuth(bearing, segment.bearingType);
   const rad = (azimuth * Math.PI) / 180;
-  
+  const rawLength = getSegmentChordLength(segment);
+  const length = lotUnit ? convertLength(rawLength, segment.unit, lotUnit) : rawLength;
+
   return {
-    dx: segment.distance * Math.sin(rad),
-    dy: segment.distance * Math.cos(rad)
+    dx: length * Math.sin(rad),
+    dy: length * Math.cos(rad)
   };
 }
 
 /**
- * Calculates cumulative vertices along a chain of segments.
+ * Rewrites a segment so its displacement equals (adjDX, adjDY), given in lotUnit.
+ * Distances are stored back in the segment's own unit; bearings keep arcseconds.
+ * For curves the chord bearing/distance are updated and the arc length is scaled with the chord.
+ */
+function applyAdjustedVector(seg: SurveySegment, adjDX: number, adjDY: number, lotUnit: UnitType): SurveySegment {
+  const newLengthLot = Math.hypot(adjDX, adjDY);
+  const newLength = convertLength(newLengthLot, lotUnit, seg.unit);
+  let newAzimuth = Math.atan2(adjDX, adjDY) * (180 / Math.PI);
+  newAzimuth = (newAzimuth + 360) % 360;
+  const newBearing = formatAzimuthToQuadrant(newAzimuth, true);
+
+  if (seg.type === 'curve') {
+    const oldChord = getSegmentChordLength(seg);
+    const ratio = oldChord > 0 ? newLength / oldChord : 1;
+    return {
+      ...seg,
+      // Only overwrite the main bearing when it was standing in for a missing chord bearing
+      ...(seg.chordBearing ? {} : { bearing: newBearing }),
+      chordBearing: newBearing,
+      bearingType: 'quadrant' as const,
+      chordDistance: parseFloat(newLength.toFixed(3)),
+      distance: parseFloat((seg.distance * ratio).toFixed(3)),
+      ...(typeof seg.arcLength === 'number' ? { arcLength: parseFloat((seg.arcLength * ratio).toFixed(3)) } : {})
+    };
+  }
+
+  return {
+    ...seg,
+    bearing: newBearing,
+    bearingType: 'quadrant' as const,
+    distance: parseFloat(newLength.toFixed(3))
+  };
+}
+
+/**
+ * Calculates cumulative vertices along a chain of segments, in the lot's unit (see getLotUnit).
  */
 export function calculateVertices(lot: Lot): CalculatedVertex[] {
+  const lotUnit = getLotUnit(lot.segments);
   const vertices: CalculatedVertex[] = [];
   let currentX = lot.startPoint?.x || 0;
   let currentY = lot.startPoint?.y || 0;
@@ -257,7 +312,7 @@ export function calculateVertices(lot: Lot): CalculatedVertex[] {
   let ptNum = 2;
   lot.segments.forEach((seg, index) => {
     if (seg.isHidden) return; // Hidden segments are completely omitted from geometry
-    const { dx, dy } = calculateDisplacement(seg);
+    const { dx, dy } = calculateDisplacement(seg, lotUnit);
     currentX += dx;
     currentY += dy;
     vertices.push({
@@ -394,17 +449,19 @@ export function enforceMonumentTieLineHidden(
 export function computeLotStatistics(lot: Lot): LotStatistics {
   const vertices = calculateVertices(lot);
   const activeSegments = lot.segments.filter(s => !s.isHidden);
+  const lotUnit = getLotUnit(lot.segments);
 
+  // Perimeter in the lot's unit (arc length for curves)
   let perimeter = 0;
   activeSegments.forEach(seg => {
-    perimeter += seg.distance;
+    perimeter += convertLength(seg.distance, seg.unit, lotUnit);
   });
 
   // Calculate closure error
   let sumDX = 0;
   let sumDY = 0;
   activeSegments.forEach(seg => {
-    const { dx, dy } = calculateDisplacement(seg);
+    const { dx, dy } = calculateDisplacement(seg, lotUnit);
     sumDX += dx;
     sumDY += dy;
   });
@@ -426,15 +483,8 @@ export function computeLotStatistics(lot: Lot): LotStatistics {
     areaRaw = Math.abs(areaRaw * 0.5);
   }
 
-  // Adjust area based on unit preference (we assume the native calculations reflect the coordinates unit)
-  // Let's find predominant segment unit
-  let metersCount = 0;
-  let feetCount = 0;
-  activeSegments.forEach(s => {
-    if (s.unit === 'm') metersCount++;
-    else feetCount++;
-  });
-  const designUnit: UnitType = metersCount >= feetCount ? 'm' : 'ft';
+  // Coordinates (and so the raw area) are in the lot's unit
+  const designUnit: UnitType = lotUnit;
 
   let areaSqMeters = 0;
   let areaSqFeet = 0;
@@ -475,29 +525,17 @@ export function adjustViaCompassRule(lot: Lot): Lot {
     return lot; // no adjustment needed
   }
 
+  const lotUnit = getLotUnit(lot.segments);
+
   const adjustedSegments = lot.segments.map(seg => {
     if (seg.isHidden) return seg; // Do not adjust tie-lines
 
-    const { dx, dy } = calculateDisplacement(seg);
-    const weight = seg.distance / totalDist;
+    const { dx, dy } = calculateDisplacement(seg, lotUnit);
+    const weight = convertLength(seg.distance, seg.unit, lotUnit) / totalDist;
     const adjDX = dx - stats.closureErrorX * weight;
     const adjDY = dy - stats.closureErrorY * weight;
 
-    // Calculate new adjusted distance and bearing
-    const newDistance = Math.sqrt(adjDX * adjDX + adjDY * adjDY);
-    
-    // Calculate new azimuth
-    let newAzimuth = Math.atan2(adjDX, adjDY) * (180 / Math.PI);
-    newAzimuth = (newAzimuth + 360) % 360;
-
-    const newBearing = formatAzimuthToQuadrant(newAzimuth);
-
-    return {
-      ...seg,
-      bearing: newBearing,
-      bearingType: 'quadrant' as const,
-      distance: parseFloat(newDistance.toFixed(3)),
-    };
+    return applyAdjustedVector(seg, adjDX, adjDY, lotUnit);
   });
 
   return {
@@ -539,11 +577,11 @@ export function adjustSpecificSegmentsToClose(
     };
   }
 
+  const lotUnit = getLotUnit(lot.segments);
   const eligibleIdsSet = new Set(eligibleSegments.map((s) => s.id));
-  const selectedTotalDist = eligibleSegments.reduce(
-    (sum, seg) => sum + Math.max(0, Number.isFinite(seg.distance) ? seg.distance : 0),
-    0
-  );
+  const lengthInLotUnit = (seg: SurveySegment) =>
+    Math.max(0, Number.isFinite(seg.distance) ? convertLength(seg.distance, seg.unit, lotUnit) : 0);
+  const selectedTotalDist = eligibleSegments.reduce((sum, seg) => sum + lengthInLotUnit(seg), 0);
 
   const adjustedSegments = lot.segments.map((seg) => {
     if (!eligibleIdsSet.has(seg.id)) {
@@ -554,36 +592,14 @@ export function adjustSpecificSegmentsToClose(
       eligibleSegments.length === 1
         ? 1
         : selectedTotalDist > 0
-          ? Math.max(0, Number.isFinite(seg.distance) ? seg.distance : 0) / selectedTotalDist
+          ? lengthInLotUnit(seg) / selectedTotalDist
           : 1 / eligibleSegments.length;
 
-    const { dx, dy } = calculateDisplacement(seg);
+    const { dx, dy } = calculateDisplacement(seg, lotUnit);
     const adjDX = dx - beforeStats.closureErrorX * weight;
     const adjDY = dy - beforeStats.closureErrorY * weight;
 
-    const newDistance = parseFloat(Math.hypot(adjDX, adjDY).toFixed(3));
-    let newAzimuth = Math.atan2(adjDX, adjDY) * (180 / Math.PI);
-    newAzimuth = (newAzimuth + 360) % 360;
-
-    const newBearing = formatAzimuthToQuadrant(newAzimuth, true);
-
-    if (seg.type === 'curve') {
-      return {
-        ...seg,
-        bearing: newBearing,
-        chordBearing: newBearing,
-        bearingType: 'quadrant' as const,
-        distance: newDistance,
-        chordDistance: newDistance
-      };
-    }
-
-    return {
-      ...seg,
-      bearing: newBearing,
-      bearingType: 'quadrant' as const,
-      distance: newDistance
-    };
+    return applyAdjustedVector(seg, adjDX, adjDY, lotUnit);
   });
 
   const adjustedLot: Lot = {
@@ -619,6 +635,19 @@ function flipBearingString(bearing: string, bearingType: 'quadrant' | 'azimuth' 
   else if (mode === 'ew') nextAz = (360 - az) % 360;
   else nextAz = (az + 180) % 360;
   return formatAzimuthToQuadrant(nextAz, true);
+}
+
+function flipSegmentDirection(seg: SurveySegment, mode: DirectionFlipMode): SurveySegment {
+  const flippedBearing = flipBearingString(seg.bearing, seg.bearingType, mode);
+  if (seg.type === 'curve' && seg.chordBearing) {
+    return {
+      ...seg,
+      bearing: flippedBearing,
+      chordBearing: flipBearingString(seg.chordBearing, seg.bearingType, mode),
+      bearingType: 'quadrant' as const
+    };
+  }
+  return { ...seg, bearing: flippedBearing, bearingType: 'quadrant' as const };
 }
 
 /**
@@ -832,11 +861,7 @@ export function diagnoseSpecificSegmentsCorrections(
         segments: lot.segments.map((seg) => {
           const m = chosenModes.get(seg.id);
           if (!m) return seg;
-          return {
-            ...seg,
-            bearing: flipBearingString(seg.bearing, seg.bearingType, m),
-            bearingType: 'quadrant' as const
-          };
+          return flipSegmentDirection(seg, m);
         })
       };
       const st = computeLotStatistics(candLot);
@@ -902,9 +927,10 @@ export function diagnoseSpecificSegmentsCorrections(
   let selDY = 0;
   let restDX = 0;
   let restDY = 0;
+  const diagLotUnit = getLotUnit(lot.segments);
   lot.segments.forEach((seg) => {
     if (seg.isHidden) return;
-    const { dx, dy } = calculateDisplacement(seg);
+    const { dx, dy } = calculateDisplacement(seg, diagLotUnit);
     if (targetSet.has(seg.id)) {
       selDX += dx;
       selDY += dy;
@@ -1076,7 +1102,7 @@ export function findQuadrantSwapCorrection(segments: SurveySegment[]): SurveySeg
     if (seg.isHidden || seg.type !== 'line') continue;
     
     const bearing = seg.bearing.trim().toUpperCase();
-    const regex = /^([NS])\s*([\d°'`"\-\s]+)\s*([EW])$/i;
+    const regex = /^([NS])\.?\s*([\d°º'’′"″`.:,\-\s]+?)\s*([EW])\.?$/i;
     const match = bearing.match(regex);
     if (!match) continue;
     
@@ -1123,6 +1149,7 @@ export function getPerfectClosureCorrection(segments: SurveySegment[]): SurveySe
 
   const targetIdx = visibleIndices[visibleIndices.length - 1];
   const targetUnit = segments[targetIdx]?.unit || 'm';
+  const lotUnit = getLotUnit(segments);
 
   const partialLot = {
     id: 'partial',
@@ -1138,8 +1165,9 @@ export function getPerfectClosureCorrection(segments: SurveySegment[]): SurveySe
   const dx = -lastV.x;
   const dy = -lastV.y;
   
+  // Plot coordinates are in the lot's unit, so convert to the target segment's own unit
   const requiredDistWorld = Math.sqrt(dx * dx + dy * dy);
-  const requiredDistInTargetUnit = targetUnit === 'ft' ? requiredDistWorld / 0.3048 : requiredDistWorld;
+  const requiredDistInTargetUnit = convertLength(requiredDistWorld, lotUnit, targetUnit);
   let azimuth = Math.atan2(dx, dy) * (180 / Math.PI);
   azimuth = (azimuth + 360) % 360;
   
@@ -1266,20 +1294,32 @@ export function generateCorrectionVariants(segments: SurveySegment[], statedArea
     const compLot = adjustViaCompassRule({ id: 't', name: '', color: '', startPoint: { x: 0, y: 0 }, segments });
     const stats = computeLotStatistics(compLot);
     
-    const computedAreaSqMeters = stats.areaSqMeters;
-    if (computedAreaSqMeters > 0) {
-      const ratio = statedArea / computedAreaSqMeters;
+    // The stated area is entered/extracted in the lot's unit (sq m for meter lots, sq ft for feet lots)
+    const computedArea = stats.area;
+    if (computedArea > 0) {
+      const ratio = statedArea / computedArea;
       const scale = Math.sqrt(ratio);
       
       if (scale >= 0.1 && scale <= 10) {
         list.push({
           id: 'var-scale-area',
           name: 'Strict Match to TCT Total Area',
-          description: `Dynamically scales distances by ${scale.toFixed(3)}x to match strictly the extracted TCT total area (${statedArea} sq units). Preserves original shape.`,
-          segments: compLot.segments.map(seg => ({
-            ...seg,
-            distance: seg.isHidden ? seg.distance : parseFloat((seg.distance * scale).toFixed(3))
-          }))
+          description: `Dynamically scales distances by ${scale.toFixed(3)}x to match strictly the extracted TCT total area (${statedArea} sq ${getLotUnit(segments)}). Preserves original shape.`,
+          segments: compLot.segments.map(seg => {
+            if (seg.isHidden) return seg;
+            const scaleField = (v: number | undefined) =>
+              typeof v === 'number' ? { value: parseFloat((v * scale).toFixed(3)) } : null;
+            const chord = scaleField(seg.chordDistance);
+            const arc = scaleField(seg.arcLength);
+            const radius = scaleField(seg.radius);
+            return {
+              ...seg,
+              distance: parseFloat((seg.distance * scale).toFixed(3)),
+              ...(chord ? { chordDistance: chord.value } : {}),
+              ...(arc ? { arcLength: arc.value } : {}),
+              ...(radius ? { radius: radius.value } : {})
+            };
+          })
         });
       }
     }
