@@ -1,0 +1,213 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile metadata",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "User Google UID" },
+        "email": { "type": "string", "description": "Email address" },
+        "displayName": { "type": "string", "description": "User's real Google display name" },
+        "adminAlias": { "type": "string", "description": "Internal administrative alias or firm moniker visible only in the Admin Portal" },
+        "photoURL": { "type": "string", "description": "Profile avatar URL" },
+        "role": { "type": "string", "description": "User access role: superadmin, admin, elder, or user", "enum": ["superadmin", "admin", "elder", "user"] },
+        "uiPreference": { "type": "string", "description": "User interface preference: elder or standard", "enum": ["elder", "standard"] },
+        "status": { "type": "string", "description": "Account status: active, pending, or suspended", "enum": ["active", "pending", "suspended"] },
+        "notes": { "type": "string", "description": "Administrative notes or remarks regarding this account" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid"]
+    },
+    "SavedPlot": {
+      "title": "SavedPlot",
+      "description": "Saved lot plot boundary record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "name": { "type": "string", "maxLength": 200 },
+        "dateSaved": { "type": "string" },
+        "deletedAt": { "type": "string", "format": "date-time", "description": "ISO timestamp when plot was moved to Trash (auto-purged after 7 days)" },
+        "segments": { "type": "array" },
+        "closurePrecision": { "type": "number", "description": "1:X precision denominator" },
+        "linearMisclosure": { "type": "number", "description": "Linear misclosure gap in meters" },
+        "startCoordinate": { "type": "object" },
+        "activeTiePointSelection": { "type": "object" },
+        "statedArea": { "type": "number" },
+        "exportTitle": { "type": "string", "maxLength": 200 },
+        "exportLotNo": { "type": "string", "maxLength": 100 },
+        "exportOwner": { "type": "string", "maxLength": 500 },
+        "exportArea": { "type": "string", "maxLength": 200 },
+        "exportFileName": { "type": "string", "maxLength": 200 },
+        "exportBoundaries": { "type": "array" },
+        "lineColor": { "type": "string" },
+        "textColor": { "type": "string" },
+        "pointColor": { "type": "string" },
+        "showBearings": { "type": "boolean" },
+        "labelMode": { "type": "string" },
+        "gridSnapEnabled": { "type": "boolean" },
+        "compassRuleApplied": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "name", "segments"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative action audit trail record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" }
+      },
+      "required": ["id", "timestamp", "actorEmail", "action", "details"]
+    },
+    "SystemSetting": {
+      "title": "SystemSetting",
+      "description": "Global system parameters and broadcasts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tiePointsFeatureEnabled": { "type": "boolean" },
+        "broadcast": { "type": "object" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["id"]
+    },
+    "TiePoint": {
+      "title": "TiePoint",
+      "description": "Custom geodetic reference monument",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["BLLM", "MBM", "PRS92", "PBM"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "northing": { "type": "number" },
+        "easting": { "type": "number" },
+        "elevation": { "type": "number" },
+        "zone": { "type": "string" },
+        "municipality": { "type": "string" },
+        "province": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "name", "lat", "lng"]
+    },
+    "UserLearningPattern": {
+      "title": "UserLearningPattern",
+      "description": "Per-user automatically learned TCT OCR and plot correction pattern",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "category": { "type": "string", "enum": ["ocr_text", "bearing_quadrant", "tie_line", "unit_scale", "variant_preference"] },
+        "patternKey": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "incorrectPattern": { "type": "string", "maxLength": 200 },
+        "correctedPattern": { "type": "string", "maxLength": 200 },
+        "preferredVariantId": { "type": "string", "maxLength": 64 },
+        "triggerContext": { "type": "object" },
+        "confidenceCount": { "type": "number" },
+        "active": { "type": "boolean" },
+        "lastAppliedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "category", "patternKey", "title", "incorrectPattern", "correctedPattern", "confidenceCount", "active", "createdAt", "updatedAt"]
+    },
+    "LearningRuleCandidate": {
+      "title": "LearningRuleCandidate",
+      "description": "Anonymized adaptive learning rule candidate submitted for global review or consensus aggregation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "submittedByUid": { "type": "string" },
+        "patternKey": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["ocr_text", "bearing_quadrant", "tie_line", "unit_scale", "variant_preference"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "incorrectPattern": { "type": "string", "maxLength": 200 },
+        "correctedPattern": { "type": "string", "maxLength": 200 },
+        "preferredVariantId": { "type": "string", "maxLength": 64 },
+        "triggerContext": { "type": "object" },
+        "supportCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByEmail": { "type": "string", "maxLength": 160 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "submittedByUid", "patternKey", "category", "title", "incorrectPattern", "correctedPattern", "supportCount", "status", "createdAt", "updatedAt"]
+    },
+    "GlobalLearningRule": {
+      "title": "GlobalLearningRule",
+      "description": "Admin-approved or consensus-promoted adaptive learning rule active across all users",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "patternKey": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["ocr_text", "bearing_quadrant", "tie_line", "unit_scale", "variant_preference"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "incorrectPattern": { "type": "string", "maxLength": 200 },
+        "correctedPattern": { "type": "string", "maxLength": 200 },
+        "preferredVariantId": { "type": "string", "maxLength": 64 },
+        "triggerContext": { "type": "object" },
+        "priorityWeight": { "type": "number" },
+        "active": { "type": "boolean" },
+        "source": { "type": "string", "enum": ["admin_approved", "consensus_auto", "admin_authored"] },
+        "approvedByEmail": { "type": "string", "maxLength": 160 },
+        "usageCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "title", "incorrectPattern", "correctedPattern", "priorityWeight", "active", "source", "usageCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User public profiles and administrative aliases"
+    },
+    "/users/{userId}/savedPlots/{plotId}": {
+      "schema": "SavedPlot",
+      "description": "User's saved lot plot boundaries and collaboration lists"
+    },
+    "/users/{userId}/learningPatterns/{patternId}": {
+      "schema": "UserLearningPattern",
+      "description": "Private per-user adaptive learning correction patterns"
+    },
+    "/learning_rule_candidates/{candidateId}": {
+      "schema": "LearningRuleCandidate",
+      "description": "Anonymized correction patterns submitted or surfaced for global curation"
+    },
+    "/global_learning_rules/{ruleId}": {
+      "schema": "GlobalLearningRule",
+      "description": "Global admin-approved adaptive learning rules applied to all TCT scans"
+    },
+    "/audit_logs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Immutable administrative audit trail entries"
+    },
+    "/system_settings/{settingId}": {
+      "schema": "SystemSetting",
+      "description": "Global operational flags and broadcast notifications"
+    },
+    "/tie_points/{tiePointId}": {
+      "schema": "TiePoint",
+      "description": "Custom geodetic monuments repository"
+    }
+  }
+}
+

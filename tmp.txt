@@ -1,0 +1,13 @@
+        const labelText = displayPtNum.toString();
+        const offX = 14 / scale;
+        const offY = -14 / scale;
+
+        svgContent += `<text x="${vx + offX}" y="${vy + offY}" font-size="${(28 / scale).toFixed(3)}" font-family="'Times New Roman', serif" font-weight="bold" fill="#000000">${labelText}</text>`;
+      });
+
+      const fullSvgString = `<svg xmlns="http://www.w3.org/2000/svg" width="${targetSvgWidth}" height="${targetSvgHeight}" viewBox="${svgViewX} ${svgViewY} ${svgViewWidth} ${svgViewHeight}">${svgContent}</svg>`;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = canvasWidth;
+      canvas.height = canvasHeight;
+      const ctx = canvas.getContext("2d");

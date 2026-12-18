@@ -1,0 +1,6 @@
+{
+  "name": "Lot Plotter",
+  "description": "An interactive land lot plotting utility featuring metes and bounds input, coordinates mapping, precision closure adjustments, and AI-assisted deed description parsing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

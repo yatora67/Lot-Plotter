@@ -1,0 +1,310 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email != null &&
+        request.auth.token.email.lower() == "juanmiguel.cesson@gmail.com";
+    }
+
+    function isRegularAdmin() {
+      return isVerifiedUser() &&
+        (isSuperAdmin() ||
+         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin"));
+    }
+
+    function isValidUserRole(data) {
+      return !data.keys().hasAny(['role']) || data.role in ['superadmin', 'admin', 'elder', 'user'];
+    }
+
+    function isValidUiPreference(data) {
+      return !data.keys().hasAny(['uiPreference']) || data.uiPreference in ['elder', 'standard'];
+    }
+
+    function isValidLearningCategory(cat) {
+      return cat in ['ocr_text', 'bearing_quadrant', 'tie_line', 'unit_scale', 'variant_preference'];
+    }
+
+    function isValidTriggerContext(ctx) {
+      return ctx is map && ctx.keys().hasOnly(['sourceKind', 'unit', 'refineFocus', 'cueText']);
+    }
+
+    function isValidUserLearningPattern(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'category', 'patternKey', 'title',
+        'description', 'incorrectPattern', 'correctedPattern',
+        'preferredVariantId', 'triggerContext', 'confidenceCount',
+        'active', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'category', 'patternKey', 'title',
+        'description', 'incorrectPattern', 'correctedPattern',
+        'preferredVariantId', 'triggerContext', 'confidenceCount',
+        'active', 'lastAppliedAt', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      data.userId == request.auth.uid &&
+      isValidLearningCategory(data.category) &&
+      data.patternKey is string && data.patternKey.size() >= 2 && data.patternKey.size() <= 120 &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+      data.description is string && data.description.size() <= 400 &&
+      data.incorrectPattern is string && data.incorrectPattern.size() >= 1 && data.incorrectPattern.size() <= 200 &&
+      data.correctedPattern is string && data.correctedPattern.size() >= 1 && data.correctedPattern.size() <= 200 &&
+      data.preferredVariantId is string && data.preferredVariantId.size() <= 64 &&
+      isValidTriggerContext(data.triggerContext) &&
+      (data.confidenceCount is int || data.confidenceCount is float) &&
+      data.confidenceCount >= 1 && data.confidenceCount <= 10000 &&
+      data.active is bool &&
+      (!data.keys().hasAny(['lastAppliedAt']) || data.lastAppliedAt is timestamp) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidLearningRuleCandidate(data) {
+      return data.keys().hasAll([
+        'id', 'submittedByUid', 'patternKey', 'category', 'title',
+        'description', 'incorrectPattern', 'correctedPattern',
+        'preferredVariantId', 'triggerContext', 'supportCount',
+        'status', 'reviewedByEmail', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'submittedByUid', 'patternKey', 'category', 'title',
+        'description', 'incorrectPattern', 'correctedPattern',
+        'preferredVariantId', 'triggerContext', 'supportCount',
+        'status', 'reviewedByEmail', 'reviewedAt', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.submittedByUid) &&
+      isValidLearningCategory(data.category) &&
+      data.patternKey is string && data.patternKey.size() >= 2 && data.patternKey.size() <= 120 &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+      data.description is string && data.description.size() <= 400 &&
+      data.incorrectPattern is string && data.incorrectPattern.size() >= 1 && data.incorrectPattern.size() <= 200 &&
+      data.correctedPattern is string && data.correctedPattern.size() >= 1 && data.correctedPattern.size() <= 200 &&
+      data.preferredVariantId is string && data.preferredVariantId.size() <= 64 &&
+      isValidTriggerContext(data.triggerContext) &&
+      (data.supportCount is int || data.supportCount is float) &&
+      data.supportCount >= 1 && data.supportCount <= 10000 &&
+      data.status in ['pending', 'approved', 'rejected'] &&
+      data.reviewedByEmail is string && data.reviewedByEmail.size() <= 160 &&
+      (!data.keys().hasAny(['reviewedAt']) || data.reviewedAt is timestamp) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGlobalLearningRule(data) {
+      return data.keys().hasAll([
+        'id', 'patternKey', 'category', 'title', 'description',
+        'incorrectPattern', 'correctedPattern', 'preferredVariantId',
+        'triggerContext', 'priorityWeight', 'active', 'source',
+        'approvedByEmail', 'usageCount', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'patternKey', 'category', 'title', 'description',
+        'incorrectPattern', 'correctedPattern', 'preferredVariantId',
+        'triggerContext', 'priorityWeight', 'active', 'source',
+        'approvedByEmail', 'usageCount', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.patternKey is string && data.patternKey.size() <= 120 &&
+      isValidLearningCategory(data.category) &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+      data.description is string && data.description.size() <= 400 &&
+      data.incorrectPattern is string && data.incorrectPattern.size() >= 1 && data.incorrectPattern.size() <= 200 &&
+      data.correctedPattern is string && data.correctedPattern.size() >= 1 && data.correctedPattern.size() <= 200 &&
+      data.preferredVariantId is string && data.preferredVariantId.size() <= 64 &&
+      isValidTriggerContext(data.triggerContext) &&
+      (data.priorityWeight is int || data.priorityWeight is float) &&
+      data.priorityWeight >= 1 && data.priorityWeight <= 10 &&
+      data.active is bool &&
+      data.source in ['admin_approved', 'consensus_auto', 'admin_authored'] &&
+      data.approvedByEmail is string && data.approvedByEmail.size() <= 160 &&
+      (data.usageCount is int || data.usageCount is float) &&
+      data.usageCount >= 0 && data.usageCount <= 1000000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // User profile documents
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isRegularAdmin();
+
+      allow create: if (isSuperAdmin() && isValidUserRole(incoming()) && isValidUiPreference(incoming())) || (
+        isOwner(userId) &&
+        (!incoming().keys().hasAny(['role']) || incoming().role == 'user') &&
+        (!incoming().keys().hasAny(['adminAlias'])) &&
+        isValidUiPreference(incoming())
+      );
+
+      allow update: if (isSuperAdmin() && isValidUserRole(incoming()) && isValidUiPreference(incoming())) ||
+        (
+          isRegularAdmin() &&
+          isValidUiPreference(incoming()) &&
+          (
+            !incoming().diff(existing()).affectedKeys().hasAny(['role']) ||
+            (
+              (!('role' in existing()) || existing().role in ['user', 'elder']) &&
+              incoming().role in ['user', 'elder']
+            )
+          )
+        ) ||
+        (
+          isOwner(userId) &&
+          (!incoming().diff(existing()).affectedKeys().hasAny(['role', 'adminAlias'])) &&
+          isValidUiPreference(incoming())
+        );
+
+      allow delete: if isSuperAdmin();
+
+      // User saved lot plots subcollection
+      match /savedPlots/{plotId} {
+        allow read: if isOwner(userId) || isRegularAdmin();
+        allow write: if isOwner(userId) || isSuperAdmin();
+        allow delete: if isOwner(userId) || isSuperAdmin();
+      }
+
+      // Per-user private Adaptive Learning Memory
+      match /learningPatterns/{patternId} {
+        allow get: if isVerifiedUser() && isValidId(patternId) && (isOwner(userId) || isRegularAdmin());
+        allow list: if isVerifiedUser() && (isOwner(userId) || isRegularAdmin());
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(patternId) &&
+          isValidUserLearningPattern(incoming()) &&
+          incoming().id == patternId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(patternId) &&
+          isValidUserLearningPattern(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'incorrectPattern', 'correctedPattern',
+            'preferredVariantId', 'triggerContext', 'confidenceCount',
+            'active', 'lastAppliedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(patternId) && (isOwner(userId) || isSuperAdmin());
+      }
+    }
+
+    // Global collection group rule for admin querying saved plots across users (used for Cadastral QC & Backup)
+    match /{path=**}/savedPlots/{plotId} {
+      allow read: if isRegularAdmin();
+    }
+
+    // Anonymized Adaptive Learning Candidates (user-submitted or auto-surfaced for global curation)
+    match /learning_rule_candidates/{candidateId} {
+      allow get: if isVerifiedUser() && isValidId(candidateId) && (existing().submittedByUid == request.auth.uid || isRegularAdmin());
+      allow list: if isVerifiedUser() && (resource.data.submittedByUid == request.auth.uid || isRegularAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(candidateId) &&
+        isValidLearningRuleCandidate(incoming()) &&
+        incoming().id == candidateId &&
+        incoming().submittedByUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().reviewedByEmail == '' &&
+        !incoming().keys().hasAny(['reviewedAt']) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(candidateId) &&
+        isValidLearningRuleCandidate(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().submittedByUid == existing().submittedByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isRegularAdmin() ||
+          (
+            existing().submittedByUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['supportCount', 'description', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(candidateId) && (existing().submittedByUid == request.auth.uid || isRegularAdmin());
+    }
+
+    // Active Global Adaptive Learning Rules (readable by all signed-in users, managed by Admins)
+    match /global_learning_rules/{ruleId} {
+      allow get: if isSignedIn() && isValidId(ruleId) && (existing().active == true || isRegularAdmin());
+      allow list: if isSignedIn() && (resource.data.active == true || isRegularAdmin());
+      allow create: if isRegularAdmin() &&
+        isValidId(ruleId) &&
+        isValidGlobalLearningRule(incoming()) &&
+        incoming().id == ruleId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isRegularAdmin() &&
+        isValidId(ruleId) &&
+        isValidGlobalLearningRule(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'patternKey', 'category', 'title', 'description',
+          'incorrectPattern', 'correctedPattern', 'preferredVariantId',
+          'triggerContext', 'priorityWeight', 'active', 'source',
+          'approvedByEmail', 'usageCount', 'updatedAt'
+        ]);
+      allow delete: if isRegularAdmin() && isValidId(ruleId);
+    }
+
+    // System Settings (Broadcasts, Feature Toggles, and Adaptive Learning Policy)
+    match /system_settings/{settingId} {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin() || (settingId == 'adaptive_learning' && isRegularAdmin());
+    }
+
+    // Immutable Audit Trail
+    match /audit_logs/{logId} {
+      allow read: if isRegularAdmin();
+      allow create: if isRegularAdmin();
+      allow update, delete: if false;
+    }
+
+    // Custom Geodetic Tie Points Repository
+    match /tie_points/{tiePointId} {
+      allow read: if isSignedIn();
+      allow write, delete: if isSuperAdmin();
+    }
+  }
+}
